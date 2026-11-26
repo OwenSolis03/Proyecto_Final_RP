@@ -1,0 +1,29 @@
+# Entorno virtual y caché de Python
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Datos de Kaggle (no subir al repo; usar datos/descargar.py)
+datos/raw/
+datos/*.zip
+datos/*.csv
+datos/train/
+datos/test/
+
+# Envíos generados
+envios/*.csv
+submission*.csv
+
+# Credenciales y variables de entorno
+.env
+kaggle.json
+
+# Sistema operativo
+.DS_Store
+Thumbs.db
