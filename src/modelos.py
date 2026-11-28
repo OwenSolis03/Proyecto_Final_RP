@@ -12,15 +12,30 @@ class ModeloCurvaPromedio:
     """Línea base trivial: predice la curva granulométrica promedio de entrenamiento."""
 
     def __init__(self) -> None:
-        self.media_: np.ndarray | None = None
+        self.curva_: np.ndarray | None = None
 
     def fit(self, X: np.ndarray, y: np.ndarray) -> "ModeloCurvaPromedio":
-        self.media_ = np.mean(y, axis=0)
+        self.curva_ = np.mean(y, axis=0)
         return self
 
     def predict(self, X: np.ndarray) -> np.ndarray:
-        assert self.media_ is not None, "El modelo debe entrenarse antes de predecir."
-        return np.tile(self.media_, (len(X), 1))
+        assert self.curva_ is not None, "El modelo debe entrenarse antes de predecir."
+        return np.tile(self.curva_, (len(X), 1))
+
+
+class ModeloCurvaMediana:
+    """Línea base trivial: predice la curva granulométrica mediana de entrenamiento."""
+
+    def __init__(self) -> None:
+        self.curva_: np.ndarray | None = None
+
+    def fit(self, X: np.ndarray, y: np.ndarray) -> "ModeloCurvaMediana":
+        self.curva_ = np.median(y, axis=0)
+        return self
+
+    def predict(self, X: np.ndarray) -> np.ndarray:
+        assert self.curva_ is not None, "El modelo debe entrenarse antes de predecir."
+        return np.tile(self.curva_, (len(X), 1))
 
 
 def crear_ridge(alpha: float = 10.0) -> Pipeline:

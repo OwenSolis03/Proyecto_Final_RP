@@ -1,1 +1,4 @@
 id,fecha,nombre,modelo,atributos,validacion,cv_emd,cv_std,lb_publico,lb_privado,notas
+exp_01,2026-11-28,Línea base trivial: curva promedio,ModeloCurvaPromedio,ninguno,LOOCV_sample_id_24,90.0607,25.1556,,,Predice la curva media de las 23 muestras de train
+exp_02,2026-11-28,Línea base trivial: curva mediana,ModeloCurvaMediana,ninguno,LOOCV_sample_id_24,96.0091,37.1661,,,Predice la curva mediana de las 23 muestras de train
+exp_03,2026-11-28,Línea base con imágenes: Ridge + textura gris,Ridge(alpha=10.0),"11 atributos textura gris (recorte 15%, 4.5 px/mm, sin RGB)",LOOCV_sample_id_24,45.2238,30.3201,73.6178,,Primera línea base usando imágenes preprocesadas
