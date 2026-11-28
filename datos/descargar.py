@@ -15,16 +15,19 @@ RAW_DIR = ROOT_DIR / "datos" / "raw"
 
 def verificar_credenciales() -> None:
     """Verifica que existan credenciales de Kaggle antes de descargar."""
-    kaggle_json = Path.home() / ".kaggle" / "kaggle.json"
     import os
+
+    kaggle_dir = Path.home() / ".kaggle"
+    kaggle_json = kaggle_dir / "kaggle.json"
+    access_token = kaggle_dir / "access_token"
 
     tiene_env = bool(os.environ.get("KAGGLE_USERNAME") and os.environ.get("KAGGLE_KEY"))
     tiene_token = bool(os.environ.get("KAGGLE_API_TOKEN"))
-    if not (kaggle_json.exists() or tiene_env or tiene_token):
+    if not (kaggle_json.exists() or access_token.exists() or tiene_env or tiene_token):
         print(
             "ERROR: No se encontraron credenciales de Kaggle.\n"
-            "Configura ~/.kaggle/kaggle.json (desde Kaggle -> Settings -> API -> Create New Token)\n"
-            "o exporta KAGGLE_USERNAME y KAGGLE_KEY antes de volver a ejecutar este script.",
+            "Configura ~/.kaggle/access_token, ~/.kaggle/kaggle.json\n"
+            "o exporta KAGGLE_API_TOKEN / KAGGLE_USERNAME y KAGGLE_KEY antes de volver a ejecutar.",
             file=sys.stderr,
         )
         sys.exit(1)
