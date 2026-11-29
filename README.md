@@ -16,11 +16,12 @@ A partir de fotografías de muestras de suelo, se debe predecir la **curva granu
 
 - **Métrica oficial:** Distancia de Wasserstein-1 / *Earth Mover's Distance* (EMD) ponderada logarítmicamente:
 
-  $$
-  \text{EMD} = \sum_{i=1}^{10} |F_i - \hat{F}_i| \cdot \left(\log_{10}(x_{i+1}) - \log_{10}(x_i)\right)
-  $$
+```math
+\text{EMD} = \sum_{i=1}^{10} |F_i - \hat{F}_i| \cdot (\log_{10}(x_{i+1}) - \log_{10}(x_i))
+```
 
-  donde $F_i$ y $\hat{F}_i$ están en porcentaje (`0` a `100`).
+donde $F_i$ y $\hat{F}_i$ están en porcentaje (`0` a `100`).
+
 - **Por qué tiene sentido esta métrica:** mide el área entre la curva acumulada real y la predicha en escala logarítmica; penaliza mucho más confundir partículas muy finas con grava gruesa que cometer pequeños errores entre tamices vecinos, y `0` representa una predicción exacta.
 - **Restricciones del envío:** todos los valores deben estar en `[0, 100]`, formar una secuencia monótona no decreciente por fila y terminar en `100.0` en `200 mm`.
 
