@@ -130,3 +130,99 @@ def extraer_atributos_multiescala(
         feats[f"fft_banda_{i}"] = float(np.sum(fft2[mask]) / energia_total)
 
     return feats
+
+
+def extraer_set_b_dog18(
+    ruta: Path | str,
+    ppm_efectivo: float,
+    margen: float = 0.15,
+    ppm_objetivo: float = 4.5,
+) -> dict[str, float]:
+    """Devuelve los 18 atributos DoG + FFT filtrando bandas de ruido fino (<0.7 mm)."""
+    feats = extraer_atributos_multiescala(
+        ruta=ruta,
+        ppm_efectivo=ppm_efectivo,
+        margen=margen,
+        ppm_objetivo=ppm_objetivo,
+        normalizar_std=False,
+    )
+    return {
+        k: v
+        for k, v in feats.items()
+        if not (k.startswith("dog_0_") or k.startswith("dog_1_") or k == "fft_banda_4")
+    }
+
+
+def extraer_clean_dog_y_variograma(
+    ruta: Path | str,
+    ppm_efectivo: float,
+    margen: float = 0.15,
+    ppm_objetivo: float = 4.5,
+) -> tuple[dict[str, float], dict[str, float]]:
+    """Extrae 33 atributos Clean DoG (0.7–24 mm sin ruido JPEG) y 7 de semivariograma."""
+    g = preprocesar_imagen_gris(
+        ruta=ruta,
+        ppm_efectivo=ppm_efectivo,
+        margen=margen,
+        ppm_objetivo=ppm_objetivo,
+    )
+    base = g - np.mean(g)
+
+    b07 = gaussian_filter(base, sigma=0.7 * ppm_objetivo)
+    b15 = gaussian_filter(base, sigma=1.5 * ppm_objetivo)
+    b30 = gaussian_filter(base, sigma=3.0 * ppm_objetivo)
+
+    sub = b30[::2, ::2]
+    ppm_sub = ppm_objetivo / 2.0
+    b60_s = gaussian_filter(sub, sigma=np.sqrt(max(0.1, 6.0**2 - 3.0**2)) * ppm_sub)
+    b12_s = gaussian_filter(sub, sigma=np.sqrt(max(0.1, 12.0**2 - 3.0**2)) * ppm_sub)
+    b24_s = gaussian_filter(sub, sigma=np.sqrt(max(0.1, 24.0**2 - 3.0**2)) * ppm_sub)
+
+    bandas = [
+        ("07_15", b07 - b15),
+        ("15_30", b15 - b30),
+        ("30_60", sub - b60_s),
+        ("60_12", b60_s - b12_s),
+        ("12_24", b12_s - b24_s),
+    ]
+
+    dog_feats: dict[str, float] = {
+        "contraste_std": float(np.std(base)),
+        "contraste_iqr": float(np.percentile(base, 75) - np.percentile(base, 25)),
+        "macro_gt24_std": float(np.std(b24_s)),
+    }
+    stds: list[float] = []
+    q98s: list[float] = []
+    for nom, d in bandas:
+        ad = np.abs(d)
+        s_v = float(np.std(d))
+        q90_v = float(np.percentile(ad, 90))
+        q98_v = float(np.percentile(ad, 98))
+        dog_feats[f"dog_{nom}_std"] = s_v
+        dog_feats[f"dog_{nom}_q90"] = q90_v
+        dog_feats[f"dog_{nom}_q98"] = q98_v
+        stds.append(s_v)
+        q98s.append(q98_v)
+
+    sum_e = sum(s**2 for s in stds) + float(np.var(b24_s)) + 1e-12
+    sum_q = sum(q98s) + 1e-12
+    for (nom, _), s_v, q_v in zip(bandas, stds, q98s):
+        dog_feats[f"dog_{nom}_rel_e"] = float((s_v**2) / sum_e)
+        dog_feats[f"dog_{nom}_rel_q98"] = float(q_v / sum_q)
+    dog_feats["macro_gt24_rel_e"] = float(np.var(b24_s) / sum_e)
+
+    for i in range(len(stds) - 1):
+        dog_feats[f"ratio_std_{i}"] = float(stds[i + 1] / (stds[i] + 1e-8))
+
+    var_b07 = float(np.var(b07)) + 1e-8
+    vario_feats: dict[str, float] = {}
+    for lag in [0.7, 1.5, 3.0, 6.0, 12.0, 24.0, 48.0]:
+        d_px = max(1, int(round(lag * ppm_objetivo)))
+        if d_px < min(b07.shape) // 2:
+            vx = np.mean((b07[:, d_px:] - b07[:, :-d_px]) ** 2)
+            vy = np.mean((b07[d_px:, :] - b07[:-d_px, :]) ** 2)
+            vario_feats[f"vario_{lag}mm"] = float(0.25 * (vx + vy) / var_b07)
+        else:
+            vario_feats[f"vario_{lag}mm"] = 1.0
+
+    return dog_feats, vario_feats
