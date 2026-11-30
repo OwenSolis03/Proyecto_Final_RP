@@ -1,7 +1,9 @@
 """Métrica de evaluación (Distancia de Wasserstein / EMD) y posprocesamiento.
 
-Contiene la implementación local de la métrica oficial de la competencia y la
-función que fuerza a cualquier predicción a ser una curva granulométrica válida.
+Contiene la implementación local de la métrica oficial de la competencia y dos
+formas de forzar una predicción a ser una curva granulométrica válida: corrigiendo
+de finos a gruesos (:func:`asegurar_curva_valida`) o de gruesos a finos
+(:func:`asegurar_curva_valida_rtl`, usada en el modelo final).
 """
 
 from __future__ import annotations
@@ -46,11 +48,28 @@ def asegurar_curva_valida_rtl(y_pred: np.ndarray) -> np.ndarray:
     ruido y arrastrar hacia arriba a los tamices visibles con ``maximum.accumulate``.
     Recorrer con ``minimum.accumulate`` desde los tamices visibles (``200 mm``) hacia
     los finos acota el ruido sub-píxel sin alterar la monotonía ni el extremo ``100.0``.
+
+    Ejemplo: ``[10, 40, 30, 100]`` queda ``[10, 40, 40, 100]`` con
+    :func:`asegurar_curva_valida` (sube el tamiz grueso) y ``[10, 30, 30, 100]``
+    con esta función (baja el tamiz fino).
+
+    Parámetros
+    ----------
+    y_pred : np.ndarray
+        Predicciones ``(n_muestras, 11)`` o una sola curva ``(11,)``, en %.
+
+    Devuelve
+    --------
+    np.ndarray
+        Copia corregida, siempre 2D ``(n_muestras, 11)``.
     """
     arr = np.atleast_2d(np.asarray(y_pred, dtype=np.float64)).copy()
     arr = np.clip(arr, 0.0, 100.0)
     arr[:, -1] = 100.0
+    # Mínimo acumulado recorriendo de 200 mm hacia 0.002 mm: cada tamiz queda
+    # como máximo igual al siguiente más grueso.
     arr = np.minimum.accumulate(arr[:, ::-1], axis=1)[:, ::-1]
+    # El resultado ya es monótono; se pasa por la versión LTR solo como salvaguarda.
     return asegurar_curva_valida(arr)
 
 

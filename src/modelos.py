@@ -5,6 +5,20 @@ devuelve ``self`` y ``predict(X)``), con ``y`` de forma ``(n, 11)``: el porcenta
 acumulado que pasa por cada tamiz de :data:`src.config.TARGET_COLS`. Así se pueden
 pasar a :func:`src.validacion.evaluar_loocv_por_muestra` mediante una fábrica
 ``crear_modelo``.
+
+Excepción: los modelos por muestra (:class:`SampleYScaledRidge`,
+:class:`LogitYScaledRidge`, :class:`ProbitYScaledRidge`, :class:`EnsambleCleanHC3`
+y :class:`EspecialistaGradualProbitYR`) necesitan saber a qué ``sample_id``
+pertenece cada foto, porque entrenan y predicen sobre el promedio de las fotos
+de cada muestra. Su interfaz es:
+
+- Ridge por muestra: ``fit(X_photo, y_photo, sample_ids)``, ``predict_group(X_group)``
+  y ``predict_groups(X_photo, sample_ids, orden_ids)``.
+- Ensambles: ``fit_con_grupos(X_photo, y_photo, sample_ids)`` y
+  ``predecir_muestras(X_photo, sample_ids, orden_ids)``.
+
+Estos no son compatibles con :mod:`src.validacion`; la libreta 04 los evalúa con su
+propia función ``evaluar_candidato``.
 """
 
 from __future__ import annotations
@@ -373,6 +387,35 @@ class _BaseGroupInvariantRidge:
     ``y_photo`` en espacio estandarizado, añadiendo una penalización ``lam_inv``
     sobre las desviaciones entre fotos/cámaras de la misma muestra para reducir la
     sensibilidad al cambio de teléfono.
+
+    Con ``X̄`` (medias por muestra estandarizadas), ``Z̄`` (curvas transformadas y
+    estandarizadas) y ``δ_f`` (desviación de la foto ``f`` respecto a la media de su
+    muestra ``s``, que tiene ``n_s`` fotos), los pesos ``W`` minimizan::
+
+        ||X̄ W - Z̄||² + alpha ||W||² + lam_inv * sum_f (1 / n_s) ||δ_f W||²
+
+    El último término pide que dos fotos de la misma muestra den casi la misma
+    predicción. Tiene solución cerrada:
+    ``W = (X̄ᵀX̄ + alpha I + Σ (lam_inv / n_s) δ_fᵀδ_f)⁻¹ X̄ᵀZ̄``.
+    No hace falta intercepto porque ``X̄`` y ``Z̄`` están centradas.
+
+    Las subclases solo cambian el espacio de ``y`` sobrescribiendo
+    :meth:`_transform_y` y :meth:`_inverse_y` (identidad, logit o probit).
+
+    Parámetros
+    ----------
+    alpha : float, opcional
+        Fuerza de la regularización L2.
+    lam_inv : float, opcional
+        Peso de la penalización de invariancia entre fotos de la misma muestra
+        (0 la desactiva y el modelo queda como un Ridge sobre medias por muestra).
+
+    Atributos
+    ---------
+    x_scaler_, y_scaler_ : StandardScaler
+        Escaladores ajustados sobre las medias por muestra.
+    W_ : np.ndarray
+        Pesos ``(n_atributos, 11)`` en el espacio estandarizado.
     """
 
     def __init__(self, alpha: float = 50.0, lam_inv: float = 0.0) -> None:
@@ -380,9 +423,11 @@ class _BaseGroupInvariantRidge:
         self.lam_inv = lam_inv
 
     def _transform_y(self, y: np.ndarray) -> np.ndarray:
+        """Lleva las curvas en % al espacio donde se ajusta el Ridge (aquí: identidad)."""
         return y
 
     def _inverse_y(self, z: np.ndarray) -> np.ndarray:
+        """Inversa de :meth:`_transform_y`: devuelve las predicciones a % (aquí: identidad)."""
         return z
 
     def fit(
@@ -391,39 +436,65 @@ class _BaseGroupInvariantRidge:
         y_photo: np.ndarray,
         sample_ids: np.ndarray,
     ) -> "_BaseGroupInvariantRidge":
-        """Entrena sobre medias por muestra más regularización intra-muestra."""
+        """Entrena sobre medias por muestra más regularización intra-muestra.
+
+        Parámetros
+        ----------
+        X_photo : np.ndarray
+            Atributos por foto ``(n_fotos, n_atributos)``.
+        y_photo : np.ndarray
+            Curvas por foto ``(n_fotos, 11)``; todas las fotos de una muestra comparten curva.
+        sample_ids : np.ndarray
+            ``sample_id`` de cada foto ``(n_fotos,)``.
+
+        Devuelve
+        --------
+        _BaseGroupInvariantRidge
+            El propio modelo entrenado.
+        """
         sids_arr = np.asarray(sample_ids)
+        # Media de los atributos de las fotos de cada muestra -> X̄ (una fila por muestra)
         df_x = pd.DataFrame(X_photo)
         df_x["__sid"] = sids_arr
         s_means = df_x.groupby("__sid").mean()
         sids_u = s_means.index.to_numpy()
         X_bar = s_means.to_numpy(dtype=np.float64)
 
+        # Curva de cada muestra (es la misma en todas sus fotos), en el mismo orden que X̄
         df_y = pd.DataFrame(y_photo)
         df_y["__sid"] = sids_arr
         Y_bar = df_y.groupby("__sid").first().loc[sids_u].to_numpy(dtype=np.float64)
 
+        # Estandarización de X̄ y de Y en el espacio transformado (identidad/logit/probit)
         self.x_scaler_ = StandardScaler().fit(X_bar)
         Xs_bar = self.x_scaler_.transform(X_bar)
         Z_bar = self._transform_y(Y_bar)
         self.y_scaler_ = StandardScaler().fit(Z_bar)
         Zs_bar = self.y_scaler_.transform(Z_bar)
 
+        # Matriz del sistema normal de Ridge: X̄ᵀX̄ + alpha·I
         A = Xs_bar.T @ Xs_bar + self.alpha * np.eye(Xs_bar.shape[1])
         if self.lam_inv > 0.0:
+            # δ_f = foto estandarizada - media estandarizada de su muestra
             Xs_photo = self.x_scaler_.transform(X_photo)
             sid_to_row = {s: i for i, s in enumerate(sids_u)}
             bar_por_foto = np.asarray([Xs_bar[sid_to_row[s]] for s in sids_arr], dtype=np.float64)
             deltas = Xs_photo - bar_por_foto
+            # Peso lam_inv / n_s: cada muestra aporta lo mismo sin importar cuántas fotos tenga
             conteos = np.asarray([np.sum(sids_arr == s) for s in sids_arr], dtype=np.float64)
             wd = deltas * np.sqrt(self.lam_inv / conteos)[:, None]
             A = A + wd.T @ wd
 
+        # Solución cerrada W = A⁻¹ X̄ᵀZ̄ (solve es más estable que invertir A)
         self.W_ = np.linalg.solve(A, Xs_bar.T @ Zs_bar)
         return self
 
     def predict_group(self, X_group: np.ndarray) -> np.ndarray:
-        """Predice una curva ``(11,)`` promediando los atributos de las fotos del grupo."""
+        """Predice una curva ``(11,)`` promediando los atributos de las fotos del grupo.
+
+        La salida está en % pero no se corrige a curva válida; eso lo hacen los
+        ensambles o quien llame con :func:`src.metrica.asegurar_curva_valida`.
+        """
         xm = np.mean(np.asarray(X_group, dtype=np.float64), axis=0, keepdims=True)
         xms = self.x_scaler_.transform(xm)
         zp = self.y_scaler_.inverse_transform(xms @ self.W_)
@@ -435,7 +506,17 @@ class _BaseGroupInvariantRidge:
         sample_ids: np.ndarray,
         orden_ids: list[str] | np.ndarray,
     ) -> np.ndarray:
-        """Predice curvas ``(n_muestras, 11)`` en el orden exacto de ``orden_ids``."""
+        """Predice curvas ``(n_muestras, 11)`` en el orden exacto de ``orden_ids``.
+
+        Parámetros
+        ----------
+        X_photo : np.ndarray
+            Atributos por foto.
+        sample_ids : np.ndarray
+            ``sample_id`` de cada foto de ``X_photo``.
+        orden_ids : list[str] | np.ndarray
+            Muestras a predecir, en el orden deseado (p. ej. el de ``sample_submission.csv``).
+        """
         sids_arr = np.asarray(sample_ids)
         return np.asarray(
             [self.predict_group(X_photo[sids_arr == sid]) for sid in orden_ids],
@@ -484,10 +565,12 @@ class LogitYScaledRidge(_BaseGroupInvariantRidge):
         self.eps = eps
 
     def _transform_y(self, y: np.ndarray) -> np.ndarray:
+        """% -> logit, recortando a ``[eps, 100 - eps]`` para evitar ±infinito."""
         p = np.clip(y, self.eps, 100.0 - self.eps) / 100.0
         return np.log(p / (1.0 - p))
 
     def _inverse_y(self, z: np.ndarray) -> np.ndarray:
+        """Logit -> % con la sigmoide; el recorte a ±20 evita desbordes en ``exp``."""
         return 100.0 / (1.0 + np.exp(-np.clip(z, -20.0, 20.0)))
 
 
@@ -519,10 +602,12 @@ class ProbitYScaledRidge(_BaseGroupInvariantRidge):
         self.eps = eps
 
     def _transform_y(self, y: np.ndarray) -> np.ndarray:
+        """% -> probit (cuantil de la normal estándar), recortando a ``[eps, 100 - eps]``."""
         p = np.clip(y, self.eps, 100.0 - self.eps) / 100.0
         return ndtri(p)
 
     def _inverse_y(self, z: np.ndarray) -> np.ndarray:
+        """Probit -> % con la CDF normal; fuera de ±8 la CDF ya vale 0 o 1."""
         return ndtr(np.clip(z, -8.0, 8.0)) * 100.0
 
 
@@ -550,6 +635,9 @@ class EnsambleCleanHC3:
     usar_rtl : bool, opcional
         Si es ``True``, aplica :func:`src.metrica.asegurar_curva_valida_rtl`
         (monotonía de derecha a izquierda). Por defecto ``False``.
+
+    Las componentes con peso 0 no se entrenan. Los pesos no se normalizan: deben
+    sumar 1 para que la curva combinada siga en porcentaje.
     """
 
     def __init__(
@@ -586,7 +674,26 @@ class EnsambleCleanHC3:
         y_photo: np.ndarray,
         sample_ids: np.ndarray,
     ) -> "EnsambleCleanHC3":
-        """Entrena las componentes activas del ensamble sobre atributos por foto."""
+        """Entrena las componentes activas del ensamble sobre atributos por foto.
+
+        Los tres Ridge entrenan sobre medias por muestra (ver
+        :class:`_BaseGroupInvariantRidge`); ExtraTrees entrena por foto sobre las
+        primeras ``n_set_b`` columnas.
+
+        Parámetros
+        ----------
+        X_photo : np.ndarray
+            Atributos por foto ``(n_fotos, n_atributos)``.
+        y_photo : np.ndarray
+            Curvas por foto ``(n_fotos, 11)``.
+        sample_ids : np.ndarray
+            ``sample_id`` de cada foto.
+
+        Devuelve
+        --------
+        EnsambleCleanHC3
+            El propio ensamble; las componentes inactivas quedan en ``None``.
+        """
         self.m_logit_ = (
             LogitYScaledRidge(alpha=self.alpha_logit, lam_inv=self.lam_inv_logit).fit(
                 X_photo, y_photo, sample_ids
@@ -629,10 +736,21 @@ class EnsambleCleanHC3:
         sample_ids: np.ndarray,
         orden_ids: list[str] | np.ndarray,
     ) -> np.ndarray:
-        """Predice curvas granulométricas válidas ``(n_muestras, 11)`` por muestra."""
+        """Predice curvas granulométricas válidas ``(n_muestras, 11)`` por muestra.
+
+        Parámetros
+        ----------
+        X_photo : np.ndarray
+            Atributos por foto.
+        sample_ids : np.ndarray
+            ``sample_id`` de cada foto de ``X_photo``.
+        orden_ids : list[str] | np.ndarray
+            Muestras a predecir, en el orden de las filas de salida.
+        """
         sids_arr = np.asarray(sample_ids)
         preds = []
         for sid in orden_ids:
+            # Suma ponderada de las componentes activas para las fotos de esta muestra
             mask = sids_arr == sid
             Xg = X_photo[mask]
             curva = np.zeros(len(SIEVE_DIAMETERS_MM), dtype=np.float64)
@@ -643,6 +761,7 @@ class EnsambleCleanHC3:
             if self.m_probit_ is not None:
                 curva += self.w_probit * self.m_probit_.predict_group(Xg)
             if self.m_et_ is not None:
+                # ExtraTrees predice por foto: se promedian sus fotos
                 pred_et = np.mean(self.m_et_.predict(Xg[:, : self.n_set_b]), axis=0)
                 curva += self.w_et * pred_et
             preds.append(curva)
@@ -668,6 +787,8 @@ class EspecialistaGradualProbitYR:
         Regularización L2 de ``LogitYScaledRidge``.
     """
 
+    # Peso de la rama 0.5 Probit + 0.5 Logit en cada tamiz (0.002 mm ... 200 mm);
+    # SampleYScaledRidge recibe 1 - peso. Los tamices 0.002–0.063 mm usan 0.25.
     PESOS_SIGMOIDE = np.array(
         [0.25, 0.25, 0.25, 0.25, 0.45, 0.65, 0.85, 0.90, 0.95, 1.00, 1.00],
         dtype=np.float64,
@@ -689,7 +810,11 @@ class EspecialistaGradualProbitYR:
         y_photo: np.ndarray,
         sample_ids: np.ndarray,
     ) -> "EspecialistaGradualProbitYR":
-        """Entrena las ramas ``SampleYScaledRidge``, ``ProbitYScaledRidge`` y ``LogitYScaledRidge``."""
+        """Entrena las ramas ``SampleYScaledRidge``, ``ProbitYScaledRidge`` y ``LogitYScaledRidge``.
+
+        Las tres sin penalización de invariancia (``lam_inv=0``). Recibe los mismos
+        argumentos que :meth:`EnsambleCleanHC3.fit_con_grupos` y devuelve el propio modelo.
+        """
         self.m_yr_ = SampleYScaledRidge(alpha=self.alpha_yr, lam_inv=0.0).fit(
             X_photo, y_photo, sample_ids
         )
@@ -707,7 +832,11 @@ class EspecialistaGradualProbitYR:
         sample_ids: np.ndarray,
         orden_ids: list[str] | np.ndarray,
     ) -> np.ndarray:
-        """Mezcla por tamiz con ``PESOS_SIGMOIDE`` y aplica ``asegurar_curva_valida_rtl``."""
+        """Mezcla por tamiz con ``PESOS_SIGMOIDE`` y aplica ``asegurar_curva_valida_rtl``.
+
+        Recibe los mismos argumentos que :meth:`EnsambleCleanHC3.predecir_muestras`
+        y devuelve curvas válidas ``(len(orden_ids), 11)``.
+        """
         sids_arr = np.asarray(sample_ids)
         w_sig = self.PESOS_SIGMOIDE
         w_yr = 1.0 - w_sig

@@ -8,6 +8,13 @@ Mejoras aplicadas respecto a la libreta original:
 2. Normalización física real usando ppm_efectivo -> 4.5 px/mm (la libreta original
    usaba el ppm nominal sin ajustar las fotos reducidas de Motorola/Samsung).
 3. Exclusión por defecto del brillo promedio crudo (sesgado entre cámaras).
+
+Funciones públicas:
+
+- :func:`extraer_atributos_clahe_fisicos`: 30 atributos, primera versión adaptada.
+- :func:`extraer_atributos_clahe_limpios`: 46 atributos ("CleanCLAHE"), con
+  suavizado previo y mosaico CLAHE en mm para reducir la diferencia entre cámaras.
+  Es la que usa el modelo final.
 """
 
 from __future__ import annotations
@@ -242,15 +249,28 @@ def extraer_atributos_clahe_limpios(
     Devuelve
     --------
     dict[str, float]
-        46 atributos de textura y morfometría en escala física.
+        46 atributos de textura y morfometría en escala física:
+
+        - ``lap_var``, ``grad_mean``, ``grad_std``, ``grad_p90`` (4).
+        - ``lbp_0.8_{0..9}`` y ``lbp_2.0_{0..9}``: histogramas LBP a 0.8 y 2.0 mm (20).
+        - ``glcm_{1.0,3.0}_{contrast,homogeneity,energy,correlation}`` (8).
+        - ``edge_density_{0.63,2.0,6.3,20.0}mm`` (4).
+        - ``blob_diam_{mean,median,p90,p98}_mm``, ``blob_area_frac_gt2mm``,
+          ``blob_area_frac_gt6mm`` (fracción del área cubierta por regiones de
+          diámetro >= 2 mm y >= 6.3 mm) y ``blob_count_per_mm2`` (7).
+        - ``fft_dominant_scale_mm``, ``raw_std``, ``raw_iqr`` (3); los dos últimos se
+          calculan sobre la imagen ya suavizada, antes de CLAHE.
     """
+    # Cargamos vía PIL para soportar rutas Unicode en Windows sin errores de OpenCV
     with Image.open(ruta) as pil_img:
         rgb = np.asarray(pil_img.convert("RGB"))
 
+    # Recorte del margen por lado (bandeja negra y tira LED)
     h, w = rgb.shape[:2]
     dx, dy = int(w * margen), int(h * margen)
     rgb = rgb[dy : h - dy, dx : w - dx]
 
+    # Reescalado a la escala física común; INTER_AREA evita aliasing al reducir
     escala = ppm_objetivo / ppm_efectivo
     nuevo_w = max(8, int(round(rgb.shape[1] * escala)))
     nuevo_h = max(8, int(round(rgb.shape[0] * escala)))
@@ -261,9 +281,10 @@ def extraer_atributos_clahe_limpios(
     # Suavizado físico anti-JPEG / nitidez de sensor antes de ecualizar y derivar
     ppm = ppm_objetivo
     gray_smooth = gaussian_filter(gray_raw.astype(np.float32), sigma=sigma_pre_mm * ppm)
-    gray_u8 = np.clip(np.rint(gray_smooth), 0, 255).astype(np.uint8)
+    gray_u8 = np.clip(np.rint(gray_smooth), 0, 255).astype(np.uint8)  # CLAHE exige uint8
 
-    # Mosaico físico (~35 mm por celda) invariante a la relación de aspecto de la cámara
+    # Mosaico físico (~35 mm por celda) invariante a la relación de aspecto de la cámara.
+    # tileGridSize = (columnas, filas): ancho y alto en mm / 35, con mínimo 2 celdas.
     tx = max(2, int(round((nuevo_w / ppm) / 35.0)))
     ty = max(2, int(round((nuevo_h / ppm) / 35.0)))
     clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(tx, ty))
@@ -303,6 +324,7 @@ def extraer_atributos_clahe_limpios(
             feats[f"glcm_{s_mm}_{prop}"] = float(graycoprops(glcm, prop).mean())
 
     # 4. Densidad de bordes Canny multiescala (desde 0.63 mm)
+    #    El kernel gaussiano debe ser impar y no mayor que el lado menor de la imagen.
     min_side = min(gray_eq.shape)
     max_k = min_side - 1 if min_side % 2 == 0 else min_side
     for mm_scale in (0.63, 2.0, 6.3, 20.0):
@@ -327,6 +349,7 @@ def extraer_atributos_clahe_limpios(
     )
     area_img_mm2 = (gray_eq.shape[0] * gray_eq.shape[1]) / (ppm**2)
     if len(areas_mm2) > 0:
+        # Diámetro del círculo de igual área: d = 2 * sqrt(A / pi)
         diam_mm = 2.0 * np.sqrt(areas_mm2 / np.pi)
         feats["blob_diam_mean_mm"] = float(np.mean(diam_mm))
         feats["blob_diam_median_mm"] = float(np.median(diam_mm))
@@ -336,6 +359,7 @@ def extraer_atributos_clahe_limpios(
         feats["blob_area_frac_gt6mm"] = float(np.sum(areas_mm2[diam_mm >= 6.3]) / area_img_mm2)
         feats["blob_count_per_mm2"] = float(len(diam_mm) / area_img_mm2)
     else:
+        # Sin regiones válidas: se rellenan con 0 para mantener siempre las 46 columnas
         for k in (
             "blob_diam_mean_mm",
             "blob_diam_median_mm",

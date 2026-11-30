@@ -141,6 +141,15 @@ def evaluar_cross_camera_cv(
     return float(np.mean(todos_scores)), float(np.std(todos_scores)), por_direccion
 
 
+def _es_vacio(valor: object) -> bool:
+    """Indica si un puntaje falta: ``None``, ``NaN`` (celda vacía leída del CSV) o texto vacío."""
+    if valor is None:
+        return True
+    if isinstance(valor, str):
+        return valor.strip() == ""
+    return bool(pd.isna(valor))
+
+
 def registrar_experimento(
     exp_id: str,
     nombre: str,
@@ -160,6 +169,11 @@ def registrar_experimento(
     si no, se agrega. La fecha se llena con el día de hoy y las métricas de CV se
     redondean a 4 decimales.
 
+    Los puntajes de leaderboard se conservan: si ``lb_publico`` o ``lb_privado``
+    llegan vacíos (``""`` o ``None``) y la fila anterior ya tenía un valor, se
+    mantiene el anterior. Así, volver a ejecutar una libreta no borra los puntajes
+    oficiales anotados después del envío. Para cambiar un puntaje, pasa el nuevo valor.
+
     Parámetros
     ----------
     exp_id : str
@@ -177,9 +191,9 @@ def registrar_experimento(
     cv_std : float
         Desviación estándar de la EMD de validación cruzada.
     lb_publico : str | float, opcional
-        Puntaje del leaderboard público, si ya se envió.
+        Puntaje del leaderboard público, si ya se envió. Vacío conserva el anterior.
     lb_privado : str | float, opcional
-        Puntaje del leaderboard privado, si ya se conoce.
+        Puntaje del leaderboard privado, si ya se conoce. Vacío conserva el anterior.
     notas : str, opcional
         Observaciones libres.
     ruta_csv : Path, opcional
@@ -207,6 +221,14 @@ def registrar_experimento(
         df = pd.read_csv(ruta_csv)
     else:
         df = pd.DataFrame(columns=cols)
+
+    # Conserva los puntajes de leaderboard ya registrados si no se pasa uno nuevo
+    previa = df[df["id"] == exp_id]
+    if not previa.empty:
+        if _es_vacio(lb_publico) and not _es_vacio(previa["lb_publico"].iloc[-1]):
+            lb_publico = previa["lb_publico"].iloc[-1]
+        if _es_vacio(lb_privado) and not _es_vacio(previa["lb_privado"].iloc[-1]):
+            lb_privado = previa["lb_privado"].iloc[-1]
 
     nueva_fila = {
         "id": exp_id,
