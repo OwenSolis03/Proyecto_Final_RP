@@ -109,7 +109,9 @@ El modelo que genera [`envios/submission.csv`](envios/submission.csv) en [`libre
 - **Segundo envío seleccionado para Leaderboard privado:** **`50.89285`** (`exp_18`, `ProbitYScaledRidge(alpha=70) + RTL`)
 - **Puntuación privada:** *(pendiente de publicación tras el cierre oficial del concurso)*
 - **Lugar final en la tabla pública:** **`438` de `1,042` equipos** (progresión: `743 → 672 → 593 → 510 → 438`)
-- **Capturas:** Ver [`leaderboard/submissions_final_48_36.png`](leaderboard/submissions_final_48_36.png).
+- **Capturas:** [`leaderboard/leaderboard_final_puesto_438.jpg`](leaderboard/leaderboard_final_puesto_438.jpg) y [`leaderboard/submissions_final_48_36.png`](leaderboard/submissions_final_48_36.png).
+
+![Posición final en el Leaderboard de Kaggle (puesto 438, puntaje 48.36236)](leaderboard/leaderboard_final_puesto_438.jpg)
 
 ## 7. Qué haríamos con más tiempo
 
