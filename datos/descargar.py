@@ -1,4 +1,13 @@
-"""Descarga y descomprime los datos de la competencia desde la API de Kaggle."""
+"""Descarga y descomprime los datos de la competencia desde la API de Kaggle.
+
+Uso (desde la raíz del repositorio)::
+
+    uv sync
+    uv run python datos/descargar.py
+
+Requiere credenciales de Kaggle y haber aceptado las reglas de la competencia.
+Los archivos quedan en ``datos/raw``.
+"""
 
 from __future__ import annotations
 
@@ -8,13 +17,21 @@ import sys
 import zipfile
 from pathlib import Path
 
+# Identificador de la competencia en Kaggle.
 COMPETITION = "soil-grain-size-from-photos"
+# Este script vive en <raíz>/datos/, así que la raíz es el padre de su carpeta.
 ROOT_DIR = Path(__file__).resolve().parents[1]
 RAW_DIR = ROOT_DIR / "datos" / "raw"
 
 
 def verificar_credenciales() -> None:
-    """Verifica que existan credenciales de Kaggle antes de descargar."""
+    """Verifica que existan credenciales de Kaggle antes de descargar.
+
+    Acepta cualquiera de estas fuentes: ``~/.kaggle/kaggle.json``,
+    ``~/.kaggle/access_token``, la variable ``KAGGLE_API_TOKEN`` o el par
+    ``KAGGLE_USERNAME`` + ``KAGGLE_KEY``. Solo comprueba que existan, no que sean válidas.
+    Si no encuentra ninguna, imprime instrucciones y termina con código 1.
+    """
     import os
 
     kaggle_dir = Path.home() / ".kaggle"
@@ -34,7 +51,12 @@ def verificar_credenciales() -> None:
 
 
 def descargar_datos() -> None:
-    """Descarga el archivo zip de la competencia y lo descomprime en datos/raw."""
+    """Descarga el archivo zip de la competencia y lo descomprime en datos/raw.
+
+    Usa el comando ``kaggle`` del entorno (instalado con ``uv sync``). Si la descarga
+    falla (por ejemplo, porque no se aceptaron las reglas), termina con el código
+    de error de ``kaggle``. Tras descomprimir, borra el ``.zip``.
+    """
     verificar_credenciales()
     RAW_DIR.mkdir(parents=True, exist_ok=True)
 

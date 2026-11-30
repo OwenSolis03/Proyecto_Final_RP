@@ -1,4 +1,11 @@
-"""Validación cruzada por muestra (sin fuga de fotos) y bitácora de experimentos."""
+"""Validación cruzada por muestra (sin fuga de fotos) y bitácora de experimentos.
+
+Cada muestra de suelo tiene varias fotos con la misma curva objetivo. Si fotos de
+una misma muestra quedaran en entrenamiento y validación a la vez, el modelo podría
+memorizar la muestra y la CV saldría optimista. Por eso los folds agrupan por
+``sample_id``, y la predicción de una muestra es el promedio de las de sus fotos,
+igual que en el envío.
+"""
 
 from __future__ import annotations
 
@@ -26,6 +33,29 @@ def evaluar_loocv_por_muestra(
     2. Predice todas las fotos de la muestra que quedó fuera.
     3. Promedia las predicciones de esas fotos para obtener 1 curva por muestra.
     4. Calcula la EMD oficial de esa muestra.
+
+    Parámetros
+    ----------
+    X : np.ndarray
+        Atributos, una fila por foto ``(n_fotos, n_atributos)``.
+    y : np.ndarray
+        Curvas objetivo por foto ``(n_fotos, 11)`` (todas las fotos de una muestra
+        comparten la misma curva).
+    sample_ids : np.ndarray
+        ``sample_id`` de cada foto ``(n_fotos,)``; define los grupos.
+    crear_modelo : Callable[[], object]
+        Fábrica sin argumentos que devuelve un modelo nuevo sin entrenar en cada fold.
+
+    Devuelve
+    --------
+    emd_media : float
+        EMD promedio sobre las muestras.
+    emd_std : float
+        Desviación estándar de la EMD entre muestras.
+    oof_df : pd.DataFrame
+        Predicción fuera de fold por muestra: ``sample_id`` + las 11 columnas objetivo.
+    scores_df : pd.DataFrame
+        ``sample_id``, ``emd`` y ``n_fotos`` por muestra, de peor a mejor EMD.
     """
     logo = LeaveOneGroupOut()
     pred_muestras = []
@@ -37,8 +67,9 @@ def evaluar_loocv_por_muestra(
         modelo.fit(X[train_idx], y[train_idx])
 
         preds_fotos = modelo.predict(X[val_idx])
+        # Una curva por muestra: promedio de sus fotos, corregido a curva válida
         pred_muestra = asegurar_curva_valida(np.mean(preds_fotos, axis=0))[0]
-        y_real_muestra = y[val_idx[0]]
+        y_real_muestra = y[val_idx[0]]  # todas las fotos del grupo tienen la misma etiqueta
 
         score = emd_curvas(y_real_muestra, pred_muestra)
         scores_por_muestra.append({"sample_id": sid, "emd": score, "n_fotos": len(val_idx)})
@@ -60,6 +91,23 @@ def evaluar_cross_camera_cv(
 
     Para cada muestra 's' fotografiada con la cámara destino, entrena solo con fotos
     de la otra cámara excluyendo cualquier foto de la misma muestra 's' (cero fugas).
+
+    Parámetros
+    ----------
+    X, y, sample_ids, crear_modelo
+        Igual que en :func:`evaluar_loocv_por_muestra`.
+    phones : np.ndarray
+        Nombre de la cámara de cada foto ``(n_fotos,)``, como lo devuelve
+        :func:`src.datos.detectar_camara`.
+
+    Devuelve
+    --------
+    emd_media : float
+        EMD promedio sobre todas las muestras evaluadas en ambas direcciones.
+    emd_std : float
+        Desviación estándar de esas EMD.
+    por_direccion : dict[str, float]
+        EMD promedio de cada dirección, p. ej. ``"Motorola Edge -> Samsung A52"``.
     """
     pares = [
         ("Motorola Edge", "Samsung A52"),
@@ -106,7 +154,42 @@ def registrar_experimento(
     notas: str = "",
     ruta_csv: Path = EXPERIMENTS_CSV,
 ) -> pd.DataFrame:
-    """Agrega o actualiza una fila por exp_id en experimentos.csv."""
+    """Agrega o actualiza una fila por exp_id en experimentos.csv.
+
+    Si ya existe una fila con el mismo ``exp_id`` se reemplaza (se mueve al final);
+    si no, se agrega. La fecha se llena con el día de hoy y las métricas de CV se
+    redondean a 4 decimales.
+
+    Parámetros
+    ----------
+    exp_id : str
+        Identificador único del experimento (clave de la fila).
+    nombre : str
+        Nombre corto y legible.
+    modelo : str
+        Descripción del modelo e hiperparámetros.
+    atributos : str
+        Descripción del conjunto de atributos usado.
+    validacion : str
+        Esquema de validación (p. ej. ``"LOSO 24 folds"``).
+    cv_emd : float
+        EMD media de la validación cruzada.
+    cv_std : float
+        Desviación estándar de la EMD de validación cruzada.
+    lb_publico : str | float, opcional
+        Puntaje del leaderboard público, si ya se envió.
+    lb_privado : str | float, opcional
+        Puntaje del leaderboard privado, si ya se conoce.
+    notas : str, opcional
+        Observaciones libres.
+    ruta_csv : Path, opcional
+        Archivo de la bitácora (por defecto ``experimentos.csv`` en la raíz).
+
+    Devuelve
+    --------
+    pd.DataFrame
+        La bitácora completa tras guardar.
+    """
     cols = [
         "id",
         "fecha",
@@ -139,7 +222,7 @@ def registrar_experimento(
         "notas": notas,
     }
 
-    df = df[df["id"] != exp_id]
+    df = df[df["id"] != exp_id]  # elimina la versión anterior del mismo experimento
     df = pd.concat([df, pd.DataFrame([nueva_fila])], ignore_index=True)
     df.to_csv(ruta_csv, index=False)
     return df

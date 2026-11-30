@@ -56,12 +56,18 @@ Usamos **dos esquemas de validación complementarios** implementados en [`src/va
 | `exp_11` | `ExtraTreesMedianaL1(300, d=3, mf=0.6)` + Set B | **37.36** | **38.89** | **73.7264** | Mediana entre árboles empuja `Audorfring` a 52.9% |
 | `exp_12` | Especialistas Forma B2 (`ETmed` finos + `YScaledRidge H` gruesos) | 38.79 | 40.75 | **71.9906** | Mejora `−1.74` pts sobre `exp_11` en rocas grandes |
 | `exp_13` | Especialistas Forma B1 (`RegresionLogisticaEMD` finos + `ETmed` gruesos) | 38.40 | 40.86 | **68.4042** | Mejora `−5.32` pts sobre `exp_11` en tamices finos |
-| **`exp_14`** | **`H Sample-Agg [mean, std]` + `YScaledRidge(alpha=100.0)`** | 42.70 | 50.92 | **62.2027** | **Mejor puntaje actual · Puesto `593 / 1,042`** |
-| `exp_15` | Blend `50% ET(L1, d=3)` + `50% H Sample-Agg YScaledRidge(100)` | 38.42 | 45.19 | **62.6510** | Excelente equilibrio LOOCV / LB |
+| `exp_14` | `H Sample-Agg [mean, std]` + `YScaledRidge(alpha=100.0)` | 42.70 | 50.92 | **62.2027** | Puesto `593 / 1,042` (sesgo `_s` en arenas) |
+| `exp_15` | Blend `50% ET(L1, d=3)` + `50% H Sample-Agg YScaledRidge(100)` | 38.42 | 45.19 | **62.6510** | Buen equilibrio LOOCV / LB |
+| `exp_16` | `HC_clean` (media) `EnsambleCleanHC3` (`50% Logit + 30% YR + 20% ET`) | **38.35** | **40.52** | **59.1842** | `CleanCLAHE` baja shift `37% → 2%` y elimina `_s` |
+| `exp_17` | `HC_clean` (media) `50% Logit(65) + 50% SampleYScaledRidge(50)` | 40.24 | 42.15 | **54.9566** | Sin árboles · Puesto `510 / 1,042` |
+| `exp_20` | `HC_clean` (media) `70% SampleYScaledRidge(45) + 30% Probit(65)` + `RTL` | 40.88 | 43.11 | **55.9600** | Rama lineal dominante con acote `RTL` |
+| `exp_18` | `HC_clean` (media) `100% ProbitYScaledRidge(alpha=70)` + `RTL` | 39.12 | 40.91 | **50.8929** | 2.º envío seleccionado (espacio log-normal) |
+| **`exp_19`** | **`HC_clean` (media) `EspecialistaGradualProbitYR` + `RTL`** | 39.72 | 41.41 | **48.3624** | **Mejor puntaje final · Puesto `438 / 1,042`** |
 
 *Discusión del hueco CV vs LB:*
-1. **Salto de dominio por compresión JPEG en CNNs (`exp_07`):** las fotos de entrenamiento (`Motorola`/`Samsung`) pesan ~0.5 MB mientras las de prueba (`iPhone 14/16`) pesan 8–11 MB. Aunque `ResNet18` y `EfficientNet-B0` no notaron cambio entre Motorola y Samsung (`Cross-Camera CV = 42.98`), en las fotos de iPhone entre el `22.1%` y `39.5%` de sus canales se salieron más de `1σ` (hasta `4.09σ`), empeorando el LB a `87.27`.
-2. **Límite de extrapolación en árboles vs modelos lineales (`exp_09` vs `exp_14`):** `ExtraTrees` promedia las 24 muestras de entrenamiento, por lo que nunca predice por debajo de `32.8%` en `<2 mm` para las rocas gigantes de `Muenster` ni por debajo de `49.6%` en `<0.063 mm` para las arenas de `Kleinkummerfeld`. En cambio, `YScaledRidge(alpha=100)` sobre los atributos híbridos agregados por muestra sí logra extrapolar hacia esos extremos (`Muenster <2 mm = 8.1%`, `Kleinkummerfeld <0.063 mm = 33.0%`), bajando el LB en `−5.34` puntos (`67.54 → 62.20`).
+1. **Salto de dominio por compresión JPEG en CNNs (`exp_07`):** las fotos de entrenamiento (`Motorola`/`Samsung`) pesan ~0.5 MB (`JPEG quality=75`) mientras las de prueba (`iPhone 14/16`) pesan 8–11 MB. Aunque `ResNet18` y `EfficientNet-B0` no notaron cambio entre Motorola y Samsung (`Cross-Camera CV = 42.98`), en las fotos de iPhone entre el `22.1%` y `39.5%` de sus canales se salieron más de `1σ` (hasta `4.09σ`), empeorando el LB a `87.27`.
+2. **Límite de extrapolación en árboles vs modelos lineales (`exp_09` vs `exp_14` y `exp_16` vs `exp_17`):** `ExtraTrees` promedia las 24 muestras de entrenamiento, por lo que nunca extrapola por debajo de `32.8%` en `<2 mm` para las rocas gigantes de `Muenster`. Quitar los árboles y la regularización de varianza intra-muestra en `exp_17` bajó el LB en `−4.23` puntos adicionales (`59.18 → 54.96`).
+3. **Limpieza de `_s`, `CleanCLAHE`, espacio `Probit` y monotonía `RTL` (`exp_14` → `exp_19`):** en `exp_14`, las columnas `_s` medían la variación entre `Motorola` y `Samsung` en entrenamiento, mientras en prueba cada muestra proviene de un solo `iPhone` (`82.1%` de `_s` desplazadas por debajo de `-1σ`, media `-1.60σ`), arrastrando las arenas a `69–77%` en `2 mm`. Usar solo medias por muestra sobre `CleanCLAHE` (suavizado previo `0.55 mm` + mosaico físico de `35 mm`, reduciendo el shift de `37%` a `2%`), proyectar `Y` al espacio log-normal `Probit` en tamices gruesos y aplicar monotonía de derecha a izquierda (`RTL`, para que los tamices visibles acoten el ruido sub-píxel) redujo el LB en **`−13.84` puntos** (`62.20 → 48.36`).
 
 ## 4. La línea base y la ruta de mejora
 
@@ -77,30 +83,33 @@ Registro cronológico completo (incluyendo ablations y experimentos que **no** f
 4. **Transferencia Unidad 6 (`exp_07`):** congelar capas intermedias (`ResNet18 L2+L3`, `EfficientNet-B0 B3+B5`) supera ampliamente a usar la última capa (`Cross-Camera CV = 42.98` vs `57.49`), pero sufre en Kaggle (`87.27`) por la diferencia de compresión JPEG entre train y test.
 5. **Filtrado de ruido `<0.7 mm` + pérdida L1 (`exp_08`, `exp_09`):** eliminar las bandas DoG/FFT menores a `0.7 mm` deja `0.0%` de atributos desplazados `>1σ` en iPhone (`LB = 72.37`), y cambiar la pérdida del árbol de L2 a L1 (`criterion="absolute_error"`, `max_depth=3`) baja a **`LB = 67.54`**.
 6. **Regresión Logística Multinomial `Softmax-EMD` y Especialistas por Tamiz (`exp_12`, `exp_13`):** predecir 11 incrementos positivos con `softmax` y suma acumulada optimizando directamente la EMD oficial reduce `−5.32` puntos sobre `exp_11` en los tamices finos (`73.73 → 68.40`).
-7. **Atributos híbridos `DoG + CLAHE` agregados por muestra (`exp_14`, `exp_15`):** combinar nuestros 18 atributos DoG sin ruido fino con 30 atributos geométricos sobre `CLAHE` (implementados en [`src/atributos_clahe.py`](src/atributos_clahe.py)), agregados por muestra como `[mean, std]` y escalando `Y`, alcanza **`LB = 62.20270` (puesto `593 / 1,042`)**.
+7. **Atributos híbridos `DoG + CLAHE` agregados por muestra (`exp_14`, `exp_15`):** combinar nuestros 18 atributos DoG sin ruido fino con 30 atributos geométricos sobre `CLAHE` (implementados en [`src/atributos_clahe.py`](src/atributos_clahe.py)), agregados por muestra como `[mean, std]` y escalando `Y`, alcanzó `LB = 62.20270` (puesto `593 / 1,042`).
+8. **Eliminación del sesgo `_s` + `CleanCLAHE` (`exp_16`, `exp_17`):** al sustituir `CLAHE` crudo por `extraer_atributos_clahe_limpios` (`46` atributos con suavizado previo `0.55 mm`, mosaico físico de `35 mm` y filtrado de motas Otsu `< 0.40 mm²`) y agregar únicamente por media de muestra (`64` cols sin `_s`), el desplazamiento en `iPhone` bajó de `37%` a `2%` (`Cross-Camera CV = 40.52`), llevando el LB a `59.18417` (`exp_16`) y **`54.95656`** sin árboles (`exp_17`, puesto `510 / 1,042`).
+9. **Espacio `Probit` log-normal + Monotonía `RTL` + Especialista Gradual por Tamiz (`exp_18`–`exp_20`):** transformar la curva acumulada con `ndtri` (ley log-normal de granulometría) y aplicar monotonía de derecha a izquierda (`asegurar_curva_valida_rtl`) bajó a **`50.89285`** con `ProbitYScaledRidge(alpha=70)` puro (`exp_18`) y alcanzó nuestro mejor puntaje final de **`48.36236`** (**puesto `438 / 1,042`**) con `EspecialistaGradualProbitYR` (`exp_19`).
 
 ### Referencias y código externo adaptado
 
-- **Libreta pública [`soil-grain-v4`](https://www.kaggle.com/code/krishnayadav456wrsty/soil-grain-v4?scriptVersionId=347775378) de Krishna Yadu:** de ella se adaptaron la ecualización local `CLAHE` (`clipLimit=2.0`, `tileGridSize=(8, 8)`), la medición de diámetros de grano mediante umbral de Otsu y contornos, la densidad de bordes Canny multiescala, `LBP`/`GLCM`, el escalado de salidas (`YScaledRidge`) y la agregación `[mean, std]` por muestra.
-  - **Mejoras propias sobre esa referencia:** al evaluar la receta original sin cambios en `Cross-Camera CV`, su error explotó a `78.1–119.3` (con `43.3%` de atributos desplazados `>1σ` en iPhone, máx `3.91σ`). Al incorporar nuestro recorte rectangular del `15%` (sin tira LED ni bandeja), la corrección física real a `4.5 px/mm` con `ppm_efectivo`, la eliminación del brillo medio crudo y la validación estricta sin fugas dentro de cada *fold*, el desplazamiento se redujo y `Cross-Camera CV` bajó a `50.92` (`45.19` en blend con `ET L1`).
+- **Libreta pública [`soil-grain-v4`](https://www.kaggle.com/code/krishnayadav456wrsty/soil-grain-v4?scriptVersionId=347775378) de Krishna Yadu:** de ella se adaptaron la ecualización local `CLAHE` (`clipLimit=2.0`, `tileGridSize=(8, 8)`), la medición de diámetros de grano mediante umbral de Otsu y contornos, la densidad de bordes Canny multiescala, `LBP`/`GLCM`, el escalado de salidas (`YScaledRidge`) y la agregación por muestra.
+  - **Mejoras propias sobre esa referencia:** al evaluar la receta original sin cambios en `Cross-Camera CV`, su error explotó a `78.1–119.3` (con `43.3%` de atributos desplazados `>1σ` en iPhone, máx `3.91σ`). Al incorporar nuestro recorte rectangular del `15%` (sin tira LED ni bandeja), la corrección física real a `4.5 px/mm` con `ppm_efectivo`, el suavizado anti-JPEG `0.55 mm` con mosaico físico `35 mm` (`CleanCLAHE`), la eliminación de `_s` entre cámaras, el espacio `Probit` y la monotonía `RTL`, `Cross-Camera CV` bajó a **`40.91–41.41`** y el LB público cayó hasta **`48.36236`**.
 
 ## 5. El modelo final
 
-El modelo que genera [`envios/submission.csv`](envios/submission.csv) en [`libretas/04-envio-final.ipynb`](libretas/04-envio-final.ipynb) es **`YScaledRidge(alpha=100.0)`** (`src/modelos.py`) entrenado a nivel muestra (`24 × 96`) sobre atributos híbridos:
+El modelo que genera [`envios/submission.csv`](envios/submission.csv) en [`libretas/04-envio-final.ipynb`](libretas/04-envio-final.ipynb) es **`EspecialistaGradualProbitYR`** ([`src/modelos.py`](src/modelos.py)) entrenado a nivel muestra (`24 × 64`, solo medias sin `_s`) sobre atributos híbridos limpios `HC_clean`:
 
-- **Preprocesamiento:** recorte rectangular del `15%` por lado, reescalado físico a `4.5 px/mm` con `ppm_efectivo` y escala de grises.
-- **Atributos (`48` por foto → `96` por muestra con `[mean, std]`):**
+- **Preprocesamiento:** recorte rectangular del `15%` por lado, reescalado físico a `4.5 px/mm` con `ppm_efectivo`, escala de grises y suavizado anti-JPEG/sensor (`sigma = 0.55 mm`) antes de `CLAHE`.
+- **Atributos `HC_clean` (`64` por foto → promediados por `sample_id`):**
   - `18` atributos `Set B` (`extraer_set_b_dog18`): pirámide DoG en milímetros (`≥ 0.7 mm`) y bandas radiales FFT.
-  - `30` atributos `CLAHE-Físicos` (`extraer_atributos_clahe_fisicos`): Laplaciano, gradientes Sobel, `LBP` (a `0.5 mm`), `GLCM` (a `1.0 mm`), bordes Canny en los 5 tamices físicos (`0.2` a `20 mm`), diámetros equivalentes de granos con Otsu, escala dominante FFT en `mm` y contraste crudo (`std`, `iqr`).
-- **Hiperparámetros y selección:** `alpha = 100.0` elegido comparando `alpha ∈ {10, 30, 100}` en `Cross-Camera CV` (`58.31 → 53.41 → 50.92`, menor sobreajuste entre cámaras) y estandarizando tanto `X` como `Y`.
-- **Tiempo de entrenamiento:** `< 0.1 s` para ajustar `YScaledRidge(alpha=100.0)` sobre las 24 muestras (`~1–2 min` en total incluyendo la extracción de atributos de las 162 fotos).
+  - `46` atributos `CleanCLAHE` (`extraer_atributos_clahe_limpios`): mosaico físico CLAHE (`~35 mm`), Laplaciano/Sobel, `LBP` (`0.8` y `2.0 mm`), `GLCM` (`1.0` y `3.0 mm`), bordes Canny (`0.63` a `20 mm`), contornos Otsu filtrados (`≥ 0.40 mm²`, incluyendo fracción de área `≥ 2 mm` y `≥ 6.3 mm`), escala dominante FFT en `mm` y contraste (`std`, `iqr`).
+- **Arquitectura e hiperparámetros:** transición gradual por tamiz (`PESOS_SIGMOIDE = [0.25, 0.25, 0.25, 0.25, 0.45, 0.65, 0.85, 0.90, 0.95, 1.00, 1.00]`) entre `SampleYScaledRidge(alpha=45.0)` en tamices sub-píxel (evita inflar colas finas en rocas) y `0.5 ProbitYScaledRidge(alpha=65.0, eps=0.25) + 0.5 LogitYScaledRidge(alpha=55.0, eps=0.5)` en tamices gruesos (extrapola rocas `6.3–20 mm` y satura arenas limpias hacia `100%`), seguido de monotonía de derecha a izquierda (`asegurar_curva_valida_rtl`).
+- **Tiempo de entrenamiento:** `< 0.1 s` para ajustar el modelo final sobre las 24 muestras (`~2 min` en total incluyendo extracción de atributos y validación completa de los candidatos).
 
 ## 6. El resultado
 
-- **Puntuación pública actual:** **`62.20270`** (`exp_14`, en progreso respecto al baseline inicial de `73.61778`)
-- **Puntuación privada:** *(pendiente del cierre oficial de la competencia)*
-- **Lugar actual en la tabla:** **`593` de `1,042` equipos** (progresión: `743 → 672 → 593`)
-- **Capturas:** Ver carpeta `leaderboard/`.
+- **Puntuación pública final:** **`48.36236`** (`exp_19`, mejora de **`−25.26` puntos** frente al baseline inicial de `73.61778`)
+- **Segundo envío seleccionado para Leaderboard privado:** **`50.89285`** (`exp_18`, `ProbitYScaledRidge(alpha=70) + RTL`)
+- **Puntuación privada:** *(pendiente de publicación tras el cierre oficial del concurso)*
+- **Lugar final en la tabla pública:** **`438` de `1,042` equipos** (progresión: `743 → 672 → 593 → 510 → 438`)
+- **Capturas:** Ver [`leaderboard/submissions_final_48_36.png`](leaderboard/submissions_final_48_36.png).
 
 ## 7. Qué haríamos con más tiempo
 
